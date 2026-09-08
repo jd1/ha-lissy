@@ -139,6 +139,14 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if not cfg_entry or getattr(cfg_entry, "runtime_data", None) is None:
                 continue
             coordinator: LissyCoordinator = cfg_entry.runtime_data
+            # Titles for human-readable errors/notifications, captured
+            # before the call: async_renew replaces coordinator.data with
+            # the fresh list, so a failed item that no longer appears in it
+            # (renew-all, returned mid-request) would otherwise fall back
+            # to its bare media_id. last_renew is stashed inside async_renew
+            # before dispatch, so sensors already expose the server reason
+            # even though we raise below (lost under ``continue_on_error``).
+            titles = {m["media_id"]: m["title"] for m in (coordinator.data or [])}
             try:
                 # async_renew renews, annotates and pushes under the same
                 # lock as polls, so a concurrent poll can neither scrape
@@ -153,19 +161,21 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 raise HomeAssistantError(f"Renew failed: {e}") from e
             except LissyConnectionError as e:
                 raise HomeAssistantError(f"Renew failed: {e}") from e
-            failed = [
-                attempt for attempt in result["renewed"] if not attempt["renewed"]
-            ]
+            # Fresh titles win for anything still on loan.
+            titles.update({m["media_id"]: m["title"] for m in result["list"]})
+            failed = [r for r in result["renewed"] if not r["renewed"]]
             if failed:
-                reasons = "; ".join(
-                    (
-                        f"{attempt['media_id']}: {attempt['reason']}"
-                        if attempt["reason"]
-                        else attempt["media_id"]
+                parts = []
+                for r in failed:
+                    title = titles.get(r["media_id"], r["media_id"])
+                    label = f"{title} ({r['media_id']})"
+                    _LOGGER.warning(
+                        "Renewal failed for %s: %s",
+                        label,
+                        r["reason"] or "no reason given",
                     )
-                    for attempt in failed
-                )
-                raise HomeAssistantError(f"Renewal failed: {reasons}")
+                    parts.append(f"{label}: {r['reason']}" if r["reason"] else label)
+                raise HomeAssistantError(f"Renewal failed: {'; '.join(parts)}")
 
     hass.services.async_register(DOMAIN, "renew", handle_renew)
     return True
