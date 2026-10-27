@@ -2,22 +2,37 @@
   "config": {
     "step": {
       "user": {
+        "title": "Lissy Bibliothek",
+        "data": {
+          "library": "Bibliothek"
+        },
+        "data_description": {
+          "library": "Wähle deine Bibliothek aus der Liste oder wähle manuelle Eingabe, um die Lissy-URL selbst einzutragen."
+        }
+      },
+      "manual": {
+        "title": "Lissy Bibliothek URL",
+        "data": {
+          "base_url": "Lissy URL"
+        },
+        "data_description": {
+          "base_url": "Muss auf lissy/lissy.ly enden"
+        }
+      },
+      "login": {
         "title": "Lissy Bibliothek Anmeldung",
         "data": {
           "username": "Ausweisnummer",
           "password": "PIN / Passwort",
-          "base_url": "Lissy URL",
           "show_barcode": "Bibliotheksausweis als Barcode anzeigen"
         },
         "data_description": {
-          "base_url": "Muss auf lissy/lissy.ly enden",
           "show_barcode": "Erstellt eine Bild-Entität, die die Ausweisnummer als Code39-Barcode darstellt, sodass sie an der Bibliothekstheke gescannt werden kann. Kleinbuchstaben werden als Großbuchstaben kodiert."
         }
       },
       "reauth_confirm": {
         "title": "Lissy Bibliothek Anmeldung",
         "data": {
-          "username": "Ausweisnummer",
           "password": "PIN / Passwort"
         }
       }
@@ -26,7 +41,8 @@
       "invalid_auth": "Ungültige Anmeldedaten",
       "cannot_connect": "Verbindung zum Bibliotheksportal fehlgeschlagen",
       "invalid_url": "Die URL muss auf lissy/lissy.ly enden",
-      "barcode_unencodable": "Die Ausweisnummer enthält Zeichen, die nicht als Code39 kodiert werden können (nach Großschreibung erlaubt: A-Z, 0-9, Leerzeichen sowie - . $ / + %)."
+      "barcode_unencodable": "Die Ausweisnummer enthält Zeichen, die nicht als Code39 kodiert werden können (nach Großschreibung erlaubt: A-Z, 0-9, Leerzeichen sowie - . $ / + %).",
+      "unknown_library": "Unbekannte Bibliotheksauswahl"
     },
     "abort": {
       "already_configured": "Dieses Bibliothekskonto ist bereits eingerichtet",
@@ -48,6 +64,35 @@
     },
     "error": {
       "barcode_unencodable": "Die Ausweisnummer enthält Zeichen, die nicht als Code39 kodiert werden können (nach Großschreibung erlaubt: A-Z, 0-9, Leerzeichen sowie - . $ / + %)."
+    }
+  },
+  "selector": {
+    "library": {
+      "options": {
+        "aichach": "Stadtbücherei Aichach",
+        "aidlingen": "Ortsbücherei Aidlingen",
+        "auerbach": "Stadtbibliothek Auerbach",
+        "bad_saulgau": "Stadtbücherei Bad Saulgau",
+        "bad_waldsee": "Stadtbücherei Bad Waldsee",
+        "biblis_blaustein": "Stadtbücherei Blaustein",
+        "biblis_gerstetten": "Bibliothek Gerstetten",
+        "biblis_sontheim": "Ortsbücherei Sontheim/Brz.",
+        "blaubeuren": "Stadtbücherei Blaubeuren",
+        "dossenheim": "Gemeindebücherei Dossenheim",
+        "ehingen": "Stadtbücherei Ehingen",
+        "giengen": "Stadtbibliothek Giengen",
+        "langenargen": "Bücherei im Münzhof, Langenargen",
+        "leutkirch": "Stadtbibliothek Leutkirch",
+        "meersburg": "Stadtbücherei Meersburg",
+        "passau": "Europabücherei Passau",
+        "schelklingen": "Stadtbücherei Schelklingen",
+        "schwaebisch_gmuend": "Stadtbibliothek Schwäbisch Gmünd",
+        "straubenhardt": "Gemeindebibliothek Straubenhardt",
+        "tettnang": "Stadtbücherei Tettnang",
+        "waldenbuch": "Stadtbücherei Waldenbuch",
+        "wangen": "Stadtbücherei im Kornhaus, Wangen im Allgäu",
+        "manual": "URL manuell eingeben"
+      }
     }
   },
   "services": {
