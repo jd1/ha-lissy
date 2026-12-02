@@ -13,6 +13,7 @@ from custom_components.lissy.api import (
     LissyConnectionError,
     LissyNoRenewableError,
     LissyNotFoundError,
+    LissyResponseError,
 )
 from custom_components.lissy.const import DOMAIN
 
@@ -392,6 +393,55 @@ async def test_failed_renew_attempt_clears_stale_reasons(hass):
         )
         == []
     )
+
+
+async def test_renew_partial_missing_row_surfaces_and_keeps_data(hass):
+    """A missing result row fails the call but must not wipe loan state."""
+    renew = AsyncMock(
+        return_value={
+            "renewed": [
+                {"media_id": "111", "renewed": True, "reason": ""},
+                {"media_id": "222", "renewed": False, "reason": "no response row"},
+            ],
+            "list": list(LOANS),
+        }
+    )
+    _, _ = await _setup(hass, renew=renew)
+
+    with pytest.raises(HomeAssistantError, match="no response row"):
+        await hass.services.async_call(
+            DOMAIN,
+            "renew",
+            {
+                "entity_id": [
+                    "sensor.lissy_12345_book_one",
+                    "sensor.lissy_12345_dvd_two",
+                ]
+            },
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.lissy_12345_borrowed").state == "2"
+
+
+async def test_renew_response_error_does_not_clear_data(hass):
+    """A structural renewal response leaves the previous loan state intact."""
+    renew = AsyncMock(
+        side_effect=LissyResponseError("Unexpected account page — no loans table")
+    )
+    _, _ = await _setup(hass, renew=renew)
+
+    with pytest.raises(HomeAssistantError, match="no loans table"):
+        await hass.services.async_call(
+            DOMAIN,
+            "renew",
+            {"entity_id": "sensor.lissy_12345_book_one"},
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.lissy_12345_borrowed").state == "2"
 
 
 async def test_renew_service_exposes_renewal_count_on_sensors(hass):
