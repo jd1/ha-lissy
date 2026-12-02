@@ -99,9 +99,11 @@ class LissyCoordinator(DataUpdateCoordinator[list[CountedLoan]]):
         # authoritative increment in async_renew stacks on top of it —
         # one renewal, count +2, persisted forever.
         self._renew_refresh_lock = asyncio.Lock()
-        # Raw per-item outcome of the most recent renew() call, so
-        # automations can report *why* an item failed after the service
-        # raises under ``continue_on_error`` (the exception text is lost).
+        # Raw per-item outcome of the most recent renew() call on this
+        # account, so automations can report *why* an item failed after
+        # the service raises under ``continue_on_error`` (the exception
+        # text is lost). Account-wide, not per-item-last-attempt: a renew
+        # that doesn't target this item still clears its attributes.
         self.last_renew: list[RenewResult] | None = None
 
     async def async_load_snapshot(self) -> list[CountedLoan] | None:
