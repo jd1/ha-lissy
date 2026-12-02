@@ -46,7 +46,7 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
-          model: opencode-go/glm-5.2
+          model: opencode-go/glm-5.3-flash
           prompt: ${{ github.event.inputs.prompt }}
           agent: ${{ github.event.inputs.agent }}
         timeout-minutes: 30
