@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/jd1/ha-lissy/compare/v0.7.0...v0.8.0) (2026-12-03)
+
+
+### Features
+
+* **config_flow:** offer the barcode toggle at initial setup ([352d086](https://github.com/jd1/ha-lissy/commit/352d086dfdd8863dfb4ca2c2d7aadddbb36ff7c4))
+* **lissy:** surface renewal failure reasons in notifications and attributes ([341ef08](https://github.com/jd1/ha-lissy/commit/341ef0881fff5ca74cee386577da4134c75ac6ef))
+
+
+### Bug Fixes
+
+* **api:** parse loans when the renewal checkbox column is missing ([c90c7a4](https://github.com/jd1/ha-lissy/commit/c90c7a4b5fce7360a38b484097fafaded2ebca43))
+* **ci:** Use glm-5.3-flash for workflow ([9c0b179](https://github.com/jd1/ha-lissy/commit/9c0b17973bca06d7b4b190927830a9702ba521a9))
+
 ## [0.7.0](https://github.com/jd1/ha-lissy/compare/v0.6.0...v0.7.0) (2026-10-23)
 
 
