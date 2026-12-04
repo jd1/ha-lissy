@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+import aiohttp
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from contextlib import asynccontextmanager
@@ -116,6 +117,165 @@ RENEW_RESULT_HTML = """
 </table>
 </body></html>
 """
+
+RENEW_RESULT_BOTH_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th><th>Titel</th><th>Neue Leihfrist</th><th>Verlängert</th></tr>
+  <tr>
+    <td>12345678</td>
+    <td>Ein Buchtitel</td>
+    <td>30.07.2026</td>
+    <td>Ja</td>
+  </tr>
+  <tr>
+    <td>87654321</td>
+    <td>Ein DVD-Titel</td>
+    <td>15.08.2026</td>
+    <td>Ja</td>
+  </tr>
+</table>
+</body></html>
+"""
+
+RENEW_HEADER_ONLY_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th><th>Titel</th><th>Neue Leihfrist</th><th>Verlängert</th></tr>
+</table>
+</body></html>
+"""
+
+RENEW_SHORT_ROW_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th><th>Titel</th><th>Neue Leihfrist</th><th>Verlängert</th></tr>
+  <tr>
+    <td>12345678</td>
+    <td>Ein Buchtitel</td>
+    <td>30.07.2026</td>
+  </tr>
+</table>
+</body></html>
+"""
+
+RENEW_UNEXPECTED_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th><th>Titel</th><th>Neue Leihfrist</th><th>Verlängert</th></tr>
+  <tr>
+    <td>99999999</td>
+    <td>Anderer Titel</td>
+    <td>30.07.2026</td>
+    <td>Ja</td>
+  </tr>
+</table>
+</body></html>
+"""
+
+RENEW_MIXED_ROWS_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th><th>Titel</th><th>Neue Leihfrist</th><th>Verlängert</th></tr>
+  <tr>
+    <td>12345678</td>
+    <td>Ein Buchtitel</td>
+    <td>30.07.2026</td>
+    <td>Ja</td>
+  </tr>
+  <tr>
+    <td>99999999</td>
+    <td>Anderer Titel</td>
+    <td>30.07.2026</td>
+    <td>Ja</td>
+  </tr>
+</table>
+</body></html>
+"""
+
+RENEW_ALL_FAILED_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th><th>Titel</th><th>Neue Leihfrist</th><th>Verlängert</th><th>Hinweis</th></tr>
+  <tr>
+    <td>12345678</td>
+    <td>Ein Buchtitel</td>
+    <td>30.06.2026</td>
+    <td>Nein</td>
+    <td>Keine Fristverlängerung!</td>
+  </tr>
+  <tr>
+    <td>87654321</td>
+    <td>Ein DVD-Titel</td>
+    <td>15.07.2026</td>
+    <td>Nein</td>
+    <td>Keine Fristverlängerung!</td>
+  </tr>
+</table>
+</body></html>
+"""
+
+RENEW_DUPLICATE_ROWS_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th><th>Titel</th><th>Neue Leihfrist</th><th>Verlängert</th></tr>
+  <tr>
+    <td>12345678</td>
+    <td>Ein Buchtitel</td>
+    <td>30.06.2026</td>
+    <td>Nein</td>
+  </tr>
+  <tr>
+    <td>12345678</td>
+    <td>Ein Buchtitel</td>
+    <td>30.07.2026</td>
+    <td>Ja</td>
+  </tr>
+</table>
+</body></html>
+"""
+
+# Refreshed account page after only the DVD was renewed.
+LOANS_AFTER_PARTIAL_RENEW_HTML = LOANS_HTML.replace("15.07.2026", "15.08.2026")
+
+# Refreshed account page after both loans were renewed.
+LOANS_AFTER_FULL_RENEW_HTML = LOANS_HTML.replace("30.06.2026", "30.07.2026").replace(
+    "15.07.2026", "15.08.2026"
+)
+
+# Portal markup where the checkbox parser still finds inputs but the
+# loan-row parser finds none: a structural inconsistency, not an
+# empty account.
+LOANS_TABLE_WITHOUT_ROWS_HTML = """
+<html><body>
+<table>
+  <tr><th>Med.nr</th></tr>
+  <tr><td>12345678</td></tr>
+</table>
+<form>
+  <input type="checkbox" name="mednr1" value="12345678"/>
+</form>
+</body></html>
+"""
+
+# Refreshed account page after the DVD was returned between the renewal
+# POST and the post-renewal refresh.
+LOANS_AFTER_RETURN_HTML = """
+<html><body>
+<table>
+  <tr><th>Nr</th><th>Typ</th><th>Med.nr</th><th>Titel</th><th>Leihfrist</th><th>Hinweis</th></tr>
+  <tr>
+    <td>1</td>
+    <td><img src="/images/buch.gif"/></td>
+    <td>12345678</td>
+    <td>Ein Buchtitel</td>
+    <td>30.06.2026</td>
+    <td></td>
+  </tr>
+</table>
+</body></html>
+"""
+
 
 CHECKBOXES_HTML = """
 <html><body>
@@ -255,6 +415,24 @@ def _make_session(*responses):
         yield session
 
     return _session_cm()
+
+
+def _manual_session(responses):
+    """Return a session context manager plus the session, for call counts."""
+    queue = iter(responses)
+    session = MagicMock()
+
+    def _next_cm(*_a, **_kw):
+        return _cm(next(queue))()
+
+    session.get = MagicMock(side_effect=_next_cm)
+    session.post = MagicMock(side_effect=_next_cm)
+
+    @asynccontextmanager
+    async def _session_cm():
+        yield session
+
+    return _session_cm(), session
 
 
 # ---------------------------------------------------------------------------
@@ -512,16 +690,18 @@ async def test_renew_all():
         _mock_response(TOPFRAME_HTML),
         _mock_response(CHECKBOXES_HTML + LOANS_HTML),
         _mock_response(RENEW_FRAMESET_HTML),
-        _mock_response(RENEW_RESULT_HTML),
+        _mock_response(RENEW_RESULT_BOTH_HTML),
         _mock_response(TOPFRAME_HTML),
-        _mock_response(LOANS_HTML),
+        _mock_response(LOANS_AFTER_FULL_RENEW_HTML),
     )
     with patch.object(client, "_new_session", return_value=mock_session):
         result = await client.renew()
 
-    assert len(result["renewed"]) == 1
+    assert len(result["renewed"]) == 2
     assert result["renewed"][0]["media_id"] == "12345678"
     assert result["renewed"][0]["renewed"] is True
+    assert result["renewed"][1]["media_id"] == "87654321"
+    assert result["renewed"][1]["renewed"] is True
     assert len(result["list"]) == 4
 
 
@@ -680,7 +860,7 @@ async def test_renew_multiple_targets_posts_all():
             _mock_response(TOPFRAME_HTML),
             _mock_response(CHECKBOXES_HTML + LOANS_HTML),
             _mock_response(RENEW_FRAMESET_HTML),
-            _mock_response(RENEW_RESULT_HTML),
+            _mock_response(RENEW_RESULT_BOTH_HTML),
             _mock_response(TOPFRAME_HTML),
             _mock_response(LOANS_HTML),
         ]
@@ -702,10 +882,356 @@ async def test_renew_multiple_targets_posts_all():
         yield session
 
     with patch.object(client, "_new_session", return_value=_session_cm()):
-        await client.renew(targets={"12345678", "87654321"})
+        result = await client.renew(targets={"12345678", "87654321"})
 
     # both checkbox values were included in the renew POST
     assert {"12345678", "87654321"} <= set(posted.values())
+    # both requested media have an authoritative result row
+    assert [r["media_id"] for r in result["renewed"]] == ["12345678", "87654321"]
+    assert all(r["renewed"] for r in result["renewed"])
+
+
+async def test_renew_malformed_initial_page_raises_response_error():
+    """A malformed account page is structural, not "nothing renewable"."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response("<html></html>"),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        with pytest.raises(LissyResponseError, match="no loans table"):
+            await client.renew()
+
+    # Only the login POST happened — no renewal POST.
+    assert [call.kwargs["data"]["pg"] for call in session.post.call_args_list] == [
+        "login"
+    ]
+
+
+async def test_renew_inconsistent_initial_page_raises_response_error():
+    """Checkboxes without parsed loan rows are structural, not empty."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(LOANS_TABLE_WITHOUT_ROWS_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        with pytest.raises(LissyResponseError, match="no parsed loans"):
+            await client.renew()
+
+    assert [call.kwargs["data"]["pg"] for call in session.post.call_args_list] == [
+        "login"
+    ]
+
+
+async def test_renew_mixed_rows_keep_requested_and_log_unexpected(caplog):
+    """Requested rows are kept; unexpected rows are filtered and logged."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_MIXED_ROWS_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(LOANS_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678"})
+
+    assert session.get.call_count == 6
+    assert result["renewed"] == [
+        {
+            "media_id": "12345678",
+            "due_date": "30.07.2026",
+            "renewed": True,
+            "reason": "",
+        }
+    ]
+    assert any("99999999" in record.message for record in caplog.records)
+
+
+async def test_renew_partial_result_with_failed_refresh_reports_missing():
+    """A failed refresh after a partial response cannot hide the missing row."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    error_response = _mock_response("")
+    error_response.raise_for_status = MagicMock(
+        side_effect=aiohttp.ClientError("refresh failed")
+    )
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_RESULT_HTML),
+            _mock_response(TOPFRAME_HTML),
+            error_response,
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678", "87654321"})
+
+    assert session.get.call_count == 6
+    renewed = {r["media_id"]: r for r in result["renewed"]}
+    assert renewed["12345678"]["renewed"] is True
+    assert renewed["87654321"]["renewed"] is False
+    assert renewed["87654321"]["reason"] == "no response row"
+    assert len(result["list"]) == 4
+
+
+async def test_renew_header_only_table_reports_all_failures(caplog):
+    """A result table without rows is a failure for every requested ID."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_HEADER_ONLY_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew()
+
+    # login GET, topframe GET, entl GET, frame GET — no second
+    # account-page fetch (which would add two more GETs)
+    assert session.get.call_count == 4
+    assert [(r["media_id"], r["renewed"], r["reason"]) for r in result["renewed"]] == [
+        ("12345678", False, "no response row"),
+        ("87654321", False, "no response row"),
+    ]
+    assert len(result["list"]) == 4
+    assert any("no usable result rows" in record.message for record in caplog.records)
+
+
+async def test_renew_short_result_rows_report_missing():
+    """Rows too short to parse are missing rows, not silent successes."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_SHORT_ROW_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678"})
+
+    assert session.get.call_count == 4
+    assert result["renewed"] == [
+        {"media_id": "12345678", "renewed": False, "reason": "no response row"}
+    ]
+
+
+async def test_renew_unexpected_rows_are_ignored(caplog):
+    """Response rows for unrequested media do not masquerade as results."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_UNEXPECTED_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678"})
+
+    assert session.get.call_count == 4
+    assert result["renewed"] == [
+        {"media_id": "12345678", "renewed": False, "reason": "no response row"}
+    ]
+    assert any("99999999" in record.message for record in caplog.records)
+
+
+async def test_renew_partial_result_without_date_move_reports_missing():
+    """A requested ID missing from the result table is a failure."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_RESULT_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(LOANS_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678", "87654321"})
+
+    assert session.get.call_count == 6
+    renewed = {r["media_id"]: r for r in result["renewed"]}
+    assert renewed["12345678"]["renewed"] is True
+    assert renewed["87654321"]["renewed"] is False
+    assert renewed["87654321"]["reason"] == "no response row"
+
+
+async def test_renew_missing_row_confirmed_by_due_date_move(caplog):
+    """An omitted row counts as renewed when its due date moved forward."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_RESULT_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(LOANS_AFTER_PARTIAL_RENEW_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678", "87654321"})
+
+    renewed = {r["media_id"]: r for r in result["renewed"]}
+    assert renewed["12345678"]["renewed"] is True
+    assert renewed["87654321"]["renewed"] is True
+    assert renewed["87654321"]["due_date"] == "15.08.2026"
+    assert renewed["87654321"]["reason"] == "confirmed by refreshed due date"
+    assert any(
+        "confirmed by due-date movement" in record.message for record in caplog.records
+    )
+
+
+async def test_renew_missing_item_no_longer_on_loan():
+    """An item returned before the refresh is reported, not counted."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_RESULT_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(LOANS_AFTER_RETURN_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678", "87654321"})
+
+    renewed = {r["media_id"]: r for r in result["renewed"]}
+    assert renewed["12345678"]["renewed"] is True
+    assert renewed["87654321"]["renewed"] is False
+    assert renewed["87654321"]["reason"] == "not on loan after renewal"
+
+
+async def test_renew_all_failed_skips_refresh():
+    """Explicit Nein rows need no second scrape to know nothing moved."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_ALL_FAILED_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew()
+
+    assert session.get.call_count == 4
+    assert all(r["renewed"] is False for r in result["renewed"])
+    assert all(r["reason"] == "Keine Fristverlängerung!" for r in result["renewed"])
+    assert len(result["list"]) == 4
+
+
+async def test_renew_duplicate_rows_report_once():
+    """Duplicate result rows collapse; the last row wins."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_DUPLICATE_ROWS_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(LOANS_HTML),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678"})
+
+    assert len(result["renewed"]) == 1
+    assert result["renewed"][0]["renewed"] is True
+    assert result["renewed"][0]["due_date"] == "30.07.2026"
+
+
+async def test_renew_post_refresh_malformed_page_falls_back():
+    """A bad refresh after a successful renewal keeps the valid page."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_RESULT_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response("<html></html>"),
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678"})
+
+    assert result["renewed"][0]["renewed"] is True
+    assert len(result["list"]) == 4
+
+
+async def test_renew_post_refresh_connection_error_falls_back():
+    """A failed refresh after a successful renewal keeps the valid page."""
+    client = LissyClient("user123", "pass456", "http://x/lissy/lissy.ly")
+    error_response = _mock_response("")
+    error_response.raise_for_status = MagicMock(
+        side_effect=aiohttp.ClientError("refresh failed")
+    )
+    session_cm, session = _manual_session(
+        [
+            _mock_response(LOGIN_PAGE_HTML),
+            _mock_response(POST_LOGIN_HTML),
+            _mock_response(TOPFRAME_HTML),
+            _mock_response(CHECKBOXES_HTML + LOANS_HTML),
+            _mock_response(RENEW_FRAMESET_HTML),
+            _mock_response(RENEW_RESULT_HTML),
+            _mock_response(TOPFRAME_HTML),
+            error_response,
+        ]
+    )
+    with patch.object(client, "_new_session", return_value=session_cm):
+        result = await client.renew(targets={"12345678"})
+
+    assert result["renewed"][0]["renewed"] is True
+    assert len(result["list"]) == 4
 
 
 def test_parse_leihfrist_valid():

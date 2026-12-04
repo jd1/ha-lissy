@@ -69,6 +69,14 @@ class _LoansHtml(TypedDict):
     has_table: bool
 
 
+class _ParsedRenewalTable(TypedDict):
+    """Renewal-result rows parsed against the requested media IDs."""
+
+    table_present: bool
+    results: dict[str, RenewResult]
+    unexpected_ids: list[str]
+
+
 _MEDIA_TYPE_MAP: dict[str, MediaType] = {
     "buch": MediaType.BOOK,
     "zeitsc": MediaType.MAGAZINE,
@@ -408,6 +416,51 @@ class LissyClient:
                 result.append(_CheckboxInput(name=str(name), value=str(value)))
         return result
 
+    @staticmethod
+    def _parse_renewal_results(
+        html: str, expected_ids: set[str]
+    ) -> _ParsedRenewalTable:
+        """Parse the renewal-result table against the requested media IDs.
+
+        Only rows for requested media become results — unexpected rows
+        would otherwise surface unrelated successes or failures. Rows too
+        short to parse count as missing; duplicate rows for the same media
+        collapse, last row winning.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+        table = next((t for t in soup.find_all("table") if t.find("th")), None)
+        if table is None:
+            return {"table_present": False, "results": {}, "unexpected_ids": []}
+
+        results: dict[str, RenewResult] = {}
+        unexpected_ids: list[str] = []
+        for tr in table.find_all("tr")[1:]:
+            cells = tr.find_all("td")
+            if len(cells) < 4:
+                continue
+            media_id = _clean(cells[0].get_text(strip=True))
+            if not media_id:
+                continue
+            if media_id not in expected_ids:
+                if media_id not in unexpected_ids:
+                    unexpected_ids.append(media_id)
+                continue
+            if media_id in results:
+                _LOGGER.debug("Duplicate renewal response row for %s", media_id)
+            results[media_id] = RenewResult(
+                media_id=media_id,
+                due_date=_clean(cells[2].get_text(strip=True)),
+                renewed=cells[3].get_text(strip=True) == "Ja",
+                reason=(
+                    _clean(cells[4].get_text(strip=True)) if len(cells) > 4 else ""
+                ),
+            )
+        return {
+            "table_present": True,
+            "results": results,
+            "unexpected_ids": unexpected_ids,
+        }
+
     async def _get_session(self) -> AsyncContextManager[aiohttp.ClientSession]:
         """Return a context manager yielding an aiohttp session."""
         if self._shared_session is not None:
@@ -420,6 +473,32 @@ class LissyClient:
 
             return _noop()
         return self._new_session()
+
+    async def _refresh_loans_page(
+        self,
+        session: aiohttp.ClientSession,
+        c: str,
+        fallback: _LoansHtml,
+    ) -> _LoansHtml:
+        """Fetch the account page after a renewal, falling back safely.
+
+        A failed or malformed refresh must not turn a completed renewal
+        into an empty loan list: the pre-renewal page stays the best
+        known state until the next poll.
+        """
+        try:
+            refreshed = self._parse_loans(await self._entl_html(session, c))
+        except LissyConnectionError as e:
+            _LOGGER.warning(
+                "Post-renewal refresh failed — keeping pre-renewal loans: %s", e
+            )
+            return fallback
+        if not refreshed["has_table"]:
+            _LOGGER.warning(
+                "Post-renewal page had no loans table — keeping pre-renewal loans"
+            )
+            return fallback
+        return refreshed
 
     async def list_loans(self) -> LoansPage:
         async with await self._get_session() as session:
@@ -439,8 +518,20 @@ class LissyClient:
             c = await self._login(session)
             html = await self._entl_html(session, c)
             page = self._parse_loans(html)
+            if not page["has_table"]:
+                # A page without the loans table is not a valid account
+                # page — surfacing it avoids a misleading "not renewable".
+                raise LissyResponseError("Unexpected account page — no loans table")
             all_media = self._parse_checkboxes(html)
 
+            if all_media and not page["loans"]:
+                # Checkboxes imply loan rows. A page that has both a table
+                # and checkboxes but no parsed rows means the row parser
+                # and checkbox parser disagree — a structural failure, not
+                # "nothing renewable" or a valid empty loan list.
+                raise LissyResponseError(
+                    "Account page has renewal checkboxes but no parsed loans"
+                )
             if not all_media:
                 # No checkboxes on the loans page means the portal renders
                 # none — e.g. an expired tariff forbids online renewals.
@@ -486,46 +577,85 @@ class LissyClient:
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 raise LissyConnectionError(str(e)) from e
 
-            soup = BeautifulSoup(text, "html.parser")
-            table = next((t for t in soup.find_all("table") if t.find("th")), None)
-            if not table:
-                _LOGGER.warning("Renewal response had no result table")
+            expected_order = list(dict.fromkeys(m["value"] for m in to_renew))
+            expected_ids = set(expected_order)
+            parsed = self._parse_renewal_results(text, expected_ids)
+
+            if parsed["unexpected_ids"]:
+                _LOGGER.warning(
+                    "Ignoring renewal response rows for unrequested media: %s",
+                    ", ".join(parsed["unexpected_ids"]),
+                )
+
+            confirmed = parsed["results"]
+
+            if not parsed["table_present"] or not confirmed:
+                # Keep the old HTML dump for portal-shape debugging.
+                _LOGGER.warning("Renewal response had no usable result rows")
                 if _LOGGER.isEnabledFor(logging.DEBUG):
                     _LOGGER.debug(
-                        "Tableless renewal response HTML: %s", _redact_tokens(text)
-                    )
-                renewed: list[RenewResult] = [
-                    RenewResult(
-                        media_id=m["value"],
-                        renewed=False,
-                        reason="no response table",
-                    )
-                    for m in to_renew
-                ]
-            else:
-                renewed = []
-                for tr in table.find_all("tr")[1:]:
-                    cells = tr.find_all("td")
-                    if len(cells) < 4:
-                        continue
-                    renewed.append(
-                        RenewResult(
-                            media_id=_clean(cells[0].get_text(strip=True)),
-                            due_date=_clean(cells[2].get_text(strip=True)),
-                            renewed=cells[3].get_text(strip=True) == "Ja",
-                            reason=(
-                                _clean(cells[4].get_text(strip=True))
-                                if len(cells) > 4
-                                else ""
-                            ),
-                        )
+                        "Unusable renewal response HTML: %s", _redact_tokens(text)
                     )
 
-            # When no result table was returned, nothing was actually renewed,
-            # so the loan state is unchanged — reuse the parsed starting page
-            # instead of triggering another full page load.
-            if table:
-                updated_page = self._parse_loans(await self._entl_html(session, c))
-            else:
-                updated_page = page
+            # Refresh only when the response confirms a renewal or omits a
+            # requested row: an all-failed table leaves the account state
+            # unchanged, so the already-parsed starting page is fresher
+            # than another scrape.
+            needs_refresh = bool(confirmed) and (
+                any(result["renewed"] for result in confirmed.values())
+                or len(confirmed) != len(expected_order)
+            )
+            updated_page = (
+                await self._refresh_loans_page(session, c, page)
+                if needs_refresh
+                else page
+            )
+
+            before_due = {loan["media_id"]: loan["due_date"] for loan in page["loans"]}
+            after_due = {
+                loan["media_id"]: loan["due_date"] for loan in updated_page["loans"]
+            }
+
+            renewed: list[RenewResult] = []
+            for media_id in expected_order:
+                if result := confirmed.get(media_id):
+                    renewed.append(result)
+                    continue
+
+                if not parsed["table_present"]:
+                    reason = "no response table"
+                else:
+                    old_date = parse_leihfrist(before_due.get(media_id, ""))
+                    new_raw = after_due.get(media_id, "")
+                    new_date = parse_leihfrist(new_raw)
+                    if (
+                        needs_refresh
+                        and old_date is not None
+                        and new_date is not None
+                        and new_date > old_date
+                    ):
+                        renewed.append(
+                            RenewResult(
+                                media_id=media_id,
+                                due_date=new_raw,
+                                renewed=True,
+                                reason="confirmed by refreshed due date",
+                            )
+                        )
+                        # Surface portal-shape drift: this result came from
+                        # the refreshed page, not the response table.
+                        _LOGGER.warning(
+                            "Renewal response omitted %s; confirmed by due-date movement",
+                            media_id,
+                        )
+                        continue
+                    if needs_refresh and media_id not in after_due:
+                        reason = "not on loan after renewal"
+                    else:
+                        reason = "no response row"
+
+                renewed.append(
+                    RenewResult(media_id=media_id, renewed=False, reason=reason)
+                )
+
             return {"renewed": renewed, "list": updated_page["loans"]}
