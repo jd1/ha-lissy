@@ -8,6 +8,7 @@ from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .api import parse_leihfrist
 from .coordinator import LissyConfigEntry, LissyCoordinator
@@ -56,15 +57,25 @@ class LissyCalendar(LissyEntity, CalendarEntity):
 
     @property
     def event(self) -> CalendarEvent | None:
-        if not self._cached_events:
+        """Return the current or next upcoming event."""
+        now = dt_util.now()
+        upcoming = [
+            event for event in self._cached_events if event.end_datetime_local > now
+        ]
+        if not upcoming:
             return None
-        return min(self._cached_events, key=lambda e: e.start)
+        return min(upcoming, key=lambda event: event.start_datetime_local)
 
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
-        return [
-            e
-            for e in self._cached_events
-            if start_date.date() <= e.start <= end_date.date()
-        ]
+        """Return the all-day loan events overlapping the requested range."""
+        return sorted(
+            (
+                event
+                for event in self._cached_events
+                if event.start_datetime_local < end_date
+                and event.end_datetime_local > start_date
+            ),
+            key=lambda event: event.start_datetime_local,
+        )
