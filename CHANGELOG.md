@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/jd1/ha-lissy/compare/v0.8.0...v0.8.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **api:** validate renew pages and reconcile renewals ([624627a](https://github.com/jd1/ha-lissy/commit/624627a04284b744942a1c42b4b48e16c95ab48a))
+
 ## [0.8.0](https://github.com/jd1/ha-lissy/compare/v0.7.0...v0.8.0) (2026-12-03)
 
 
