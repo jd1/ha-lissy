@@ -1,7 +1,14 @@
 -r requirements.txt
 pytest
 pytest-asyncio
-pytest-homeassistant-custom-component
+# Pinned: PHCC 0.13.376+ resolves habluetooth 10.x, which removed
+# util.recover_adapter that PHCC's mock_bluetooth_adapters fixture still
+# patches — every test then errors at setup with
+# AttributeError: module 'habluetooth.util' has no attribute
+# 'recover_adapter' (upstream issue MatthewFlamm/
+# pytest-homeassistant-custom-component#263). 0.13.375 (HA 2026.10.4) is
+# the last known-good release; unpin once upstream ships a fix.
+pytest-homeassistant-custom-component==0.13.375
 pytest-cov
 black
 bandit
