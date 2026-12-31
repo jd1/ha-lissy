@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.1](https://github.com/jd1/ha-lissy/compare/v0.8.0...v0.8.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **api:** validate renew pages and reconcile renewals ([624627a](https://github.com/jd1/ha-lissy/commit/624627a04284b744942a1c42b4b48e16c95ab48a))
+* **calendar:** return current or next upcoming event ([6d9c239](https://github.com/jd1/ha-lissy/commit/6d9c2399a731b7b317721d4b2ab22098f4b59fc5))
+* **ci:** cap habluetooth below 10 instead of pinning PHCC ([e0104ec](https://github.com/jd1/ha-lissy/commit/e0104ec0a566bf19a31d5cbc815175c0b0314432))
+* **ci:** pin pytest-homeassistant-custom-component past the habluetooth break ([4df92c5](https://github.com/jd1/ha-lissy/commit/4df92c5b39126877dc7610390d7f9365058ea995))
+
 ## [0.8.0](https://github.com/jd1/ha-lissy/compare/v0.7.0...v0.8.0) (2026-12-03)
 
 
