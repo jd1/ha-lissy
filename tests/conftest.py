@@ -57,3 +57,18 @@ async def setup_lissy_entry(
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Enable the lissy custom integration for every test."""
     yield
+
+
+@pytest.fixture
+def freezer(freezer):
+    """Freeze the clock inside the calendar fixture date range.
+
+    The calendar tests compare fixture due dates (2026-06-30 /
+    2026-07-15) against "now". Anchoring the clock here keeps the suite
+    independent of when it runs; tests that call ``freezer.move_to``
+    themselves still work — they move relative to this anchor.
+    """
+    from datetime import datetime
+
+    freezer.move_to(datetime(2026, 6, 15, 12, 0))
+    return freezer
